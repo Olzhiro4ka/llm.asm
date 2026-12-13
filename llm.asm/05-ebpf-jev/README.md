@@ -228,4 +228,4 @@ CUDA_VISIBLE_DEVICES="" python3 ml/train_and_eval.py
 
 ## License
 
-MIT License. See [../LICENSE](../LICENSE).
+MIT License. See [../../LICENSE](../../LICENSE).

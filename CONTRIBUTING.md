@@ -44,6 +44,8 @@ Before opening a PR, confirm all of the following:
 3. **No copy-pasted directory trees or leftover debug/diagnostic overrides** (including temporary CI edits).
 4. **Reproducible verification:** Include exact commands and observed outputs (parity checks, tests, and hardware details when claiming hardware results).
 
+Run these commands from the `llm.asm/` directory inside the repository.
+
 ```bash
 # 00-engine static ELF, SASS verification, and bare-metal host tests
 make -C 00-engine verify-static verify-sass

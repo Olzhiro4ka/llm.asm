@@ -18,6 +18,10 @@ concurrency:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: llm.asm
+
 jobs:
   arm64-kernels:
     name: ARMv8-A math and Q8_0 (Cortex-A72, QEMU)
@@ -100,13 +104,13 @@ jobs:
       - name: Test Safetensors shard merge
         run: python3 -B scripts/test_merge_safetensors.py
       - name: Test Tiny C and the bare-metal HTTP handler
-        working-directory: 00-engine/baremetal
+        working-directory: llm.asm/00-engine/baremetal
         run: |
           make build/test_tiny_c build/native_http_sec
           python3 tests/test_tiny_c.py build/test_tiny_c
           python3 tests/test_http_security.py build/native_http_sec
       - name: Build and boot bare-metal SNP bmnet image in QEMU/OVMF (e1000 firmware SNP)
-        working-directory: 00-engine/baremetal
+        working-directory: llm.asm/00-engine/baremetal
         run: |
           make bmnet
           make bmnet-test
@@ -115,16 +119,16 @@ jobs:
           make test-bmload
           make bmload-test
       - name: x86-64 baseline host build (SSE2=1), ISA scan and parity with the AVX2 build
-        working-directory: 00-engine/kernels/sm86/dense
+        working-directory: llm.asm/00-engine/kernels/sm86/dense
         run: make -j2 verify-sse2 test-sse2-parity
       - name: Build and binary-audit GB202 BM-B M1 UEFI images (S2-S8)
-        working-directory: 00-engine/baremetal
+        working-directory: llm.asm/00-engine/baremetal
         run: make bmb-audit-all
       - name: Build and binary-audit the S9 M3 engine EFI
-        working-directory: 00-engine/baremetal
+        working-directory: llm.asm/00-engine/baremetal
         run: make m3hw-audit
       - name: Run GB202 engine HAL QEMU/OVMF test (ehsim)
-        working-directory: 00-engine/baremetal
+        working-directory: llm.asm/00-engine/baremetal
         run: make ehsim-test
 
   bmb-sim:
@@ -138,7 +142,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm binutils qemu-system-x86 ovmf xorriso mtools dosfstools
       - name: Run M1 QEMU/OVMF simulation suite (S2-S8 + fault/timeout paths)
-        working-directory: 00-engine/baremetal
+        working-directory: llm.asm/00-engine/baremetal
         run: make bmb-sim-m1 BMB_SIM_JOBS=4
 
   bmb-sim-m2:
@@ -152,7 +156,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm binutils qemu-system-x86 ovmf xorriso mtools dosfstools
       - name: Run M2 QEMU/OVMF simulation suite (S9 channels, hello kernel, DMA copy, fault paths)
-        working-directory: 00-engine/baremetal
+        working-directory: llm.asm/00-engine/baremetal
         run: make bmb-sim-m2 BMB_SIM_JOBS=4
 
   # The SSE2=1 build's tests on an emulated Westmere CPU (no AVX). Pinned to
@@ -170,10 +174,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm binutils qemu-user
       - name: Build with SSE2=1, scan it, and run the tests natively and emulated
-        working-directory: 00-engine/kernels/sm86/dense
+        working-directory: llm.asm/00-engine/kernels/sm86/dense
         run: make -j2 verify-sse2 test-sse2-westmere
       - name: Build and scan the Blackwell dense host with SSE2=1
-        working-directory: 00-engine/kernels/sm86/dense
+        working-directory: llm.asm/00-engine/kernels/sm86/dense
         run: make -j2 BUILD=build/sm120 SASS_DEFINES=-DSASS_SM120 verify-sse2
 
   # Check the SM37 (Tesla K80) SASS toolchain against a pinned CUDA 11.4
@@ -214,13 +218,13 @@ jobs:
           make -C 00-engine/kernels/sm37 test
           make -C 00-engine TARGET=nvidia-gk210 verify-sass NVDISASM="$RUNNER_TEMP/cuda114/nvdisasm"
       - name: Test the SM37 codec against nvdisasm, and the reference kernels against ptxas
-        working-directory: 00-engine/tools/sass-toolchain
+        working-directory: llm.asm/00-engine/tools/sass-toolchain
         env:
           NVDISASM_SM37: ${{ runner.temp }}/cuda114/nvdisasm
           PTXAS_SM37: ${{ runner.temp }}/cuda114/ptxas
         run: python3 -B -m unittest -v test_toolchain.KeplerTests
       - name: Test the SM37 emulator on SASS that ptxas compiles, against NumPy
-        working-directory: 00-engine/tools/sass-toolchain
+        working-directory: llm.asm/00-engine/tools/sass-toolchain
         env:
           PTXAS_SM37: ${{ runner.temp }}/cuda114/ptxas
         run: python3 -B -m unittest -v test_kepler_emu
@@ -258,10 +262,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm binutils clang   # clang ships the libFuzzer runtime on ubuntu-latest
       - name: Replay committed corpora and self-test the oracle
-        working-directory: 00-engine/baremetal
+        working-directory: llm.asm/00-engine/baremetal
         run: make fuzz-replay
       - name: Short bounded regression fuzz
-        working-directory: 00-engine/baremetal
+        working-directory: llm.asm/00-engine/baremetal
         run: make fuzz FUZZ_SECONDS=30
       - name: Replay the network stack seeds (ARP / IPv4 / UDP / ICMP frames, DHCP messages)
         run: make fuzz-net
@@ -364,15 +368,15 @@ jobs:
         id: cache-q8
         uses: actions/cache@v6
         with:
-          path: ${{ env.MODEL }}
-          key: asmbin-0.6b-q8_0-${{ hashFiles('scripts/ci_fetch_model.sh', 'scripts/export_weights.py', 'scripts/merge_safetensors.py', 'scripts/imatrix/*.npz') }}
+          path: llm.asm/${{ env.MODEL }}
+          key: asmbin-0.6b-q8_0-${{ hashFiles('llm.asm/scripts/ci_fetch_model.sh', 'llm.asm/scripts/export_weights.py', 'llm.asm/scripts/merge_safetensors.py', 'llm.asm/scripts/imatrix/*.npz') }}
 
       - name: Restore Q4_0 model
         id: cache-q4
         uses: actions/cache@v6
         with:
-          path: ${{ env.MODEL_Q4 }}
-          key: asmbin-0.6b-q4_0-${{ hashFiles('scripts/ci_fetch_model.sh', 'scripts/export_weights.py', 'scripts/merge_safetensors.py', 'scripts/imatrix/*.npz') }}
+          path: llm.asm/${{ env.MODEL_Q4 }}
+          key: asmbin-0.6b-q4_0-${{ hashFiles('llm.asm/scripts/ci_fetch_model.sh', 'llm.asm/scripts/export_weights.py', 'llm.asm/scripts/merge_safetensors.py', 'llm.asm/scripts/imatrix/*.npz') }}
 
       - name: Fetch and convert whatever the cache did not have
         if: steps.cache-q8.outputs.cache-hit != 'true' || steps.cache-q4.outputs.cache-hit != 'true'
@@ -404,7 +408,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: serial-logs-${{ matrix.isa }}
-          path: build/ci-logs/
+          path: llm.asm/build/ci-logs/
           if-no-files-found: ignore
 
   # Boot the bare-metal OS in QEMU with KVM and check the serial output.
@@ -479,10 +483,10 @@ jobs:
         id: model-cache
         uses: actions/cache@v6
         with:
-          path: ${{ env.MODEL }}
+          path: llm.asm/${{ env.MODEL }}
           # The pinned HF revision + SHA-256 hashes live in ci_fetch_model.sh,
           # so changing the model (or the converter) changes the key.
-          key: asmbin-${{ matrix.size }}-${{ matrix.quant }}-${{ hashFiles('scripts/ci_fetch_model.sh', 'scripts/export_weights.py', 'scripts/merge_safetensors.py', 'scripts/imatrix/*.npz') }}
+          key: asmbin-${{ matrix.size }}-${{ matrix.quant }}-${{ hashFiles('llm.asm/scripts/ci_fetch_model.sh', 'llm.asm/scripts/export_weights.py', 'llm.asm/scripts/merge_safetensors.py', 'llm.asm/scripts/imatrix/*.npz') }}
 
       - name: Fetch Qwen3 from Hugging Face and convert to .asmbin
         if: steps.model-cache.outputs.cache-hit != 'true'
@@ -545,7 +549,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: serial-logs-${{ matrix.size }}-${{ matrix.quant }}
-          path: build/ci-logs/
+          path: llm.asm/build/ci-logs/
           if-no-files-found: ignore
 
   # Q8_0 vs Q4_0 vs Q4_K speed on ONE runner (runner CPUs differ between jobs, so tok/s
@@ -587,22 +591,22 @@ jobs:
         id: cache-q8
         uses: actions/cache@v6
         with:
-          path: models/qwen3-${{ matrix.size }}-q8_0.asmbin
-          key: asmbin-${{ matrix.size }}-q8_0-${{ hashFiles('scripts/ci_fetch_model.sh', 'scripts/export_weights.py', 'scripts/merge_safetensors.py', 'scripts/imatrix/*.npz') }}
+          path: llm.asm/models/qwen3-${{ matrix.size }}-q8_0.asmbin
+          key: asmbin-${{ matrix.size }}-q8_0-${{ hashFiles('llm.asm/scripts/ci_fetch_model.sh', 'llm.asm/scripts/export_weights.py', 'llm.asm/scripts/merge_safetensors.py', 'llm.asm/scripts/imatrix/*.npz') }}
 
       - name: Restore Q4_0 model
         id: cache-q4
         uses: actions/cache@v6
         with:
-          path: models/qwen3-${{ matrix.size }}-q4_0.asmbin
-          key: asmbin-${{ matrix.size }}-q4_0-${{ hashFiles('scripts/ci_fetch_model.sh', 'scripts/export_weights.py', 'scripts/merge_safetensors.py', 'scripts/imatrix/*.npz') }}
+          path: llm.asm/models/qwen3-${{ matrix.size }}-q4_0.asmbin
+          key: asmbin-${{ matrix.size }}-q4_0-${{ hashFiles('llm.asm/scripts/ci_fetch_model.sh', 'llm.asm/scripts/export_weights.py', 'llm.asm/scripts/merge_safetensors.py', 'llm.asm/scripts/imatrix/*.npz') }}
 
       - name: Restore Q4_K model
         id: cache-q4k
         uses: actions/cache@v6
         with:
-          path: models/qwen3-${{ matrix.size }}-q4_k.asmbin
-          key: asmbin-${{ matrix.size }}-q4_k-${{ hashFiles('scripts/ci_fetch_model.sh', 'scripts/export_weights.py', 'scripts/merge_safetensors.py', 'scripts/imatrix/*.npz') }}
+          path: llm.asm/models/qwen3-${{ matrix.size }}-q4_k.asmbin
+          key: asmbin-${{ matrix.size }}-q4_k-${{ hashFiles('llm.asm/scripts/ci_fetch_model.sh', 'llm.asm/scripts/export_weights.py', 'llm.asm/scripts/merge_safetensors.py', 'llm.asm/scripts/imatrix/*.npz') }}
 
       - name: Fetch and convert whatever the cache did not have
         if: steps.cache-q8.outputs.cache-hit != 'true' || steps.cache-q4.outputs.cache-hit != 'true' || steps.cache-q4k.outputs.cache-hit != 'true'
@@ -626,5 +630,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: bench-logs-${{ matrix.size }}
-          path: build/ci-logs/
+          path: llm.asm/build/ci-logs/
           if-no-files-found: ignore
