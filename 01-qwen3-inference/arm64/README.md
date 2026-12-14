@@ -61,6 +61,29 @@ must fit the model context. Invalid input or a load failure exits with
 status 2. The loader maps the model read-only and sizes the KV cache
 for the requested context. Keep the model file unchanged while in use.
 
+## Optional four-token prefill
+
+Build with `PREFILL=1` to process up to four prompt positions per layer.
+Each projection packs each input once and applies the same tile of weight
+rows to all active positions. Q/K normalization, RoPE and attention run
+in position order so that no token can read a future KV entry. The final
+prompt position alone produces logits. Decode uses one active lane.
+
+The build reserves four copies of the per-token scratch buffers. The KV
+cache, attention scores, inverse frequencies and logits remain shared.
+The existing ARMv8-A and DotProd kernels keep their reduction order.
+
+```sh
+phase=01-qwen3-inference/arm64
+make -C "$phase" all build/test_logits
+make -C "$phase" PREFILL=1 smoke build/prefill/test_logits
+python3 "$phase/test_prefill.py" "$phase/build" "$phase/build/prefill"
+```
+
+These commands run natively on Linux AArch64. For emulation, insert
+`qemu-aarch64 -cpu cortex-a72` before the two directories in the last
+command. Adding `DOTPROD=1` places both builds under `build/dotprod/`.
+
 ## Optional Arm DotProd build
 
 On AArch64 Linux with `asimddp` in `/proc/cpuinfo`, use `DOTPROD=1` to

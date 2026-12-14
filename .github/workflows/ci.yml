@@ -59,6 +59,11 @@ jobs:
           python3 scripts/test_export.py --work build/export-test --engine build/asm-llm
       - name: Compare token IDs and check input bounds
         run: make -C 01-qwen3-inference/arm64 test
+      - name: Check four-token prefill against serial ARM and x86-64
+        run: |
+          phase=01-qwen3-inference/arm64
+          make -C "$phase" PREFILL=1 test
+          python3 "$phase/test_prefill.py" qemu-aarch64 -cpu cortex-a72 "$phase/build" "$phase/build/prefill"
       - name: Check optional ARM DotProd kernels and inference (QEMU max)
         run: |
           make -C shared/arm64 DOTPROD=1 test

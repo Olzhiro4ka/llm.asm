@@ -18,6 +18,11 @@
     .set F_AS,      208           /* f32 att_scale                           */
     .set F_GQA,     212           /* u32 gqa_ratio                           */
     .set F_LKVB,    216           /* layer_kv_base bytes                     */
+    .ifdef PREFILL
+    .set F_IDS,     160
+    .set F_LIMIT,   168
+    .set F_BASE,    192
+    .endif
     .set TF_FRAME,  224
 
 /* ---- model_init frame (96B saves + stat buf 160B = 256) ------------------ */
@@ -46,6 +51,24 @@
     str     x24, [x19, #\slot]
     add     x24, x24, \sz
     .endm
+
+    .ifdef PREFILL
+    .macro next_lane target
+    add     x19, x19, #CTX_SIZE
+    ldr     x8, [sp, #F_LIMIT]
+    cmp     x19, x8
+    b.lo    \target
+    adrl    x19, g_ctx
+    .endm
+    .macro project_lanes
+    ldr     x5, [sp, #F_LIMIT]
+    bl      project_tile
+    .endm
+    .else
+    .macro project_lanes
+    bl      project
+    .endm
+    .endif
 
     .text
 
@@ -213,11 +236,13 @@ model_init:
     lsl     x8, x8, #2
     abuf    CTX_BUF_ATT_OUT, x8
 
+    .ifndef PREFILL
     ldr     x8, [x19, #CTX_N_HEADS]
     ldr     x9, [x19, #CTX_MAX_SEQ]
     mul     x8, x8, x9
     lsl     x8, x8, #2                      /* n_heads * max_seq * 4 */
     abuf    CTX_BUF_ATT_SCR, x8
+    .endif
 
     /* gate/up contiguous -> one fused matmul */
     ldr     x8, [x19, #CTX_HIDDEN_DIM]
@@ -225,9 +250,11 @@ model_init:
     abuf    CTX_BUF_GATE, x8
     abuf    CTX_BUF_UP, x8
 
+    .ifndef PREFILL
     ldr     x8, [x19, #CTX_VOCAB_SIZE]
     lsl     x8, x8, #2
     abuf    CTX_BUF_LOGITS, x8
+    .endif
     /* quantize_x_q8_0 packs K bytes followed by K/32 FP32 scales. */
     ldr     x8, [x19, #CTX_DIM]
     ldr     x9, [x19, #CTX_HIDDEN_DIM]
@@ -242,10 +269,33 @@ model_init:
     /* One double and two floats per head pair. */
     ldr     x8, [x19, #CTX_HEAD_DIM]
     lsl     x8, x8, #2
+    .ifndef PREFILL
     abuf    CTX_BUF_INV_FREQ, x8
+    .endif
     lsr     x8, x8, #1
     abuf    CTX_BUF_COS, x8
     abuf    CTX_BUF_SIN, x8
+
+    .ifdef PREFILL
+    /* Replicate only per-token scratch. Attention scores, logits, RoPE
+     * frequencies and KV caches are shared by all lanes. */
+    add     x24, x24, #63
+    bic     x24, x24, #63
+    str     x24, [x19, #CTX_LANE_STRIDE]
+    mov     x8, #PREFILL_WIDTH
+    mul     x24, x24, x8
+    ldr     x8, [x19, #CTX_N_HEADS]
+    ldr     x9, [x19, #CTX_MAX_SEQ]
+    mul     x8, x8, x9
+    lsl     x8, x8, #2                      /* n_heads * max_seq * 4 */
+    abuf    CTX_BUF_ATT_SCR, x8
+    ldr     x8, [x19, #CTX_VOCAB_SIZE]
+    lsl     x8, x8, #2
+    abuf    CTX_BUF_LOGITS, x8
+    ldr     x8, [x19, #CTX_HEAD_DIM]
+    lsl     x8, x8, #2
+    abuf    CTX_BUF_INV_FREQ, x8
+    .endif
 
     /* KV caches: n_layers * max_seq * kv_dim * 4 each */
     ldr     x8, [x19, #CTX_N_LAYERS]
@@ -278,6 +328,11 @@ model_init:
     add     x9, x9, #8
     cmp     x9, x10
     b.ne    .mi_reloc
+
+    .ifdef PREFILL
+    mov     x0, x19
+    bl      init_lanes
+    .endif
 
     /* precompute FP64 RoPE inverse frequencies */
     ldr     s0, [x19, #CTX_ROPE_THETA]
@@ -682,6 +737,8 @@ model_free:
  * void transformer_forward(uint32 token_id x0, uint64 pos x1,
  *                          int compute_logits x2)
  * ====================================================================== */
+/* In PREFILL builds x0 points to x3 validated token IDs (1..4).
+ * x19 steps through lane contexts in increasing position order. */
 transformer_forward:
     stp     x19, x20, [sp, #-TF_FRAME]!
     stp     x21, x22, [sp, #16]
@@ -692,7 +749,15 @@ transformer_forward:
     adrl    x19, g_ctx
     str     x1, [sp, #F_POS]
     str     x2, [sp, #F_LOG]
+    .ifdef PREFILL
+    str     x0, [sp, #F_IDS]
+    str     x1, [sp, #F_BASE]
+    mov     x8, #CTX_SIZE
+    madd    x8, x3, x8, x19
+    str     x8, [sp, #F_LIMIT]
+    .else
     mov     x20, x0                         /* token_id */
+    .endif
 
     /* att_scale = 1/sqrt(head_dim) (f32), gqa_ratio = n_heads/n_kv_heads */
     ldr     x8, [x19, #CTX_HEAD_DIM]
@@ -706,6 +771,12 @@ transformer_forward:
     udiv    x8, x8, x9
     str     w8, [sp, #F_GQA]
 
+    .ifdef PREFILL
+.tf_embed:
+    ldr     x8, [sp, #F_IDS]
+    ldr     w20, [x8], #4
+    str     x8, [sp, #F_IDS]
+    .endif
     /* 1. embedding row dequant -> buf_x */
     ldr     x8, [x19, #CTX_DIM]
     ldr     w9, [x19, #CTX_SCALE_SHIFT]
@@ -726,6 +797,14 @@ transformer_forward:
     lsr     x3, x3, #1
     ldr     x4, [sp, #F_POS]
     bl      compute_rope_cs
+    .ifdef PREFILL
+    ldr     x8, [sp, #F_POS]
+    add     x8, x8, #1
+    str     x8, [sp, #F_POS]
+    next_lane .tf_embed
+    ldr     x8, [sp, #F_BASE]
+    str     x8, [sp, #F_POS]
+    .endif
 
     /* 3. layer loop */
     str     xzr, [sp, #F_L]
@@ -786,6 +865,9 @@ transformer_forward:
 
     str     x8, [sp, #F_DP]                 /* down_proj */
 
+    .ifdef PREFILL
+.tf_norm:
+    .endif
     /* 3a. in RMSNorm -> buf_xb */
     ldr     x0, [x19, #CTX_BUF_XB]
     ldr     x1, [x19, #CTX_BUF_X]
@@ -793,6 +875,10 @@ transformer_forward:
     ldr     x3, [x19, #CTX_DIM]
     ldr     s0, [x19, #CTX_RMS_EPS]
     bl      rmsnorm
+
+    .ifdef PREFILL
+    next_lane .tf_norm
+    .endif
 
     /* 3b. fused QKV projection */
     ldr     x0, [sp, #F_QP]
@@ -803,8 +889,11 @@ transformer_forward:
     add     x3, x3, x9
     add     x3, x3, x9                      /* M = q_dim + 2*kv_dim */
     ldr     x4, [x19, #CTX_DIM]
-    bl      project
+    project_lanes
 
+    .ifdef PREFILL
+.tf_attention:
+    .endif
     /* 3c. Per-head Q/K normalization */
     ldr     x21, [x19, #CTX_BUF_Q]
     ldr     x22, [x19, #CTX_N_HEADS]
@@ -910,7 +999,18 @@ transformer_forward:
     ldr     x3, [x19, #CTX_N_HEADS]
     mov     x4, x3
     mov     x3, xzr
+    .ifdef PREFILL
+    mov     x5, x19
+    .endif
     bl      gqa_attn_range
+    .ifdef PREFILL
+    ldr     x8, [sp, #F_POS]
+    add     x8, x8, #1
+    str     x8, [sp, #F_POS]
+    next_lane .tf_attention
+    ldr     x8, [sp, #F_BASE]
+    str     x8, [sp, #F_POS]
+    .endif
 
     /* 3g. O-proj + residual */
     ldr     x0, [sp, #F_OP]
@@ -918,8 +1018,11 @@ transformer_forward:
     ldr     x2, [x19, #CTX_BUF_XB]
     ldr     x3, [x19, #CTX_DIM]
     ldr     x4, [x19, #CTX_Q_DIM]
-    bl      project
+    project_lanes
 
+    .ifdef PREFILL
+.tf_post:
+    .endif
     ldr     x0, [x19, #CTX_BUF_X]
     ldr     x1, [x19, #CTX_BUF_XB]
     ldr     x2, [x19, #CTX_DIM]
@@ -932,6 +1035,9 @@ transformer_forward:
     ldr     x3, [x19, #CTX_DIM]
     ldr     s0, [x19, #CTX_RMS_EPS]
     bl      rmsnorm
+    .ifdef PREFILL
+    next_lane .tf_post
+    .endif
 
     ldr     x0, [sp, #F_GP]
     ldr     x1, [x19, #CTX_BUF_XB]
@@ -939,23 +1045,35 @@ transformer_forward:
     ldr     x3, [x19, #CTX_HIDDEN_DIM]
     lsl     x3, x3, #1                      /* M = 2 * hidden_dim */
     ldr     x4, [x19, #CTX_DIM]
-    bl      project
+    project_lanes
 
+    .ifdef PREFILL
+.tf_silu:
+    .endif
     ldr     x0, [x19, #CTX_BUF_GATE]
     ldr     x1, [x19, #CTX_BUF_UP]
     ldr     x2, [x19, #CTX_HIDDEN_DIM]
     bl      silu_mul
+    .ifdef PREFILL
+    next_lane .tf_silu
+    .endif
     ldr     x0, [sp, #F_DP]
     ldr     x1, [x19, #CTX_BUF_GATE]
     ldr     x2, [x19, #CTX_BUF_XB]
     ldr     x3, [x19, #CTX_DIM]
     ldr     x4, [x19, #CTX_HIDDEN_DIM]
-    bl      project
+    project_lanes
 
+    .ifdef PREFILL
+.tf_residual:
+    .endif
     ldr     x0, [x19, #CTX_BUF_X]
     ldr     x1, [x19, #CTX_BUF_XB]
     ldr     x2, [x19, #CTX_DIM]
     bl      vec_add
+    .ifdef PREFILL
+    next_lane .tf_residual
+    .endif
 
     ldr     x8, [sp, #F_L]
     add     x8, x8, #1
@@ -966,6 +1084,10 @@ transformer_forward:
     ldr     x8, [sp, #F_LOG]
     cbz     x8, .tf_ret
 
+    .ifdef PREFILL
+    ldr     x19, [sp, #F_LIMIT]
+    sub     x19, x19, #CTX_SIZE
+    .endif
     /* 4. final RMSNorm + LM head */
     ldr     x0, [x19, #CTX_BUF_X]
     ldr     x1, [x19, #CTX_BUF_X]
@@ -1009,7 +1131,11 @@ gqa_attn_range:
     str     w9, [sp, #G_R]
     str     x4, [sp, #G_H1]
     mov     x19, x3                         /* h = h0 */
+    .ifdef PREFILL
+    mov     x28, x5                         /* current lane */
+    .else
     adrl    x28, g_ctx
+    .endif
 
     ldr     x20, [x28, #CTX_HEAD_DIM]
     lsl     x20, x20, #2                    /* head_bytes */
@@ -1203,7 +1329,11 @@ me_tokoffs:
     .align 2
     .balign 64
 g_ctx:
+    .ifdef PREFILL
+    .space CTX_SIZE * PREFILL_WIDTH
+    .else
     .space CTX_SIZE
+    .endif
 
     .align 3
 g_model_err:

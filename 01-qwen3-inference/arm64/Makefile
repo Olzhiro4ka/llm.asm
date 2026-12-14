@@ -3,6 +3,12 @@ include $(SHARED)/linux.mk
 
 OBJECTS := main transformer attention syscalls math matmul
 .PHONY: all test smoke
+ifeq ($(PREFILL),1)
+ARM_BUILD := $(ARM_BUILD)/prefill
+ARM_ASFLAGS += --defsym PREFILL=1
+OBJECTS += prefill
+endif
+
 all: $(ARM_BUILD)/asm-llm
 
 $(ARM_BUILD):

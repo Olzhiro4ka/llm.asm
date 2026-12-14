@@ -116,9 +116,19 @@ decode:
 
     mov     x25, xzr                    /* position */
 .Lprefill:
+    .ifdef PREFILL
+    add     x0, x19, x25, lsl #2
+    mov     x1, x25
+    sub     x3, x23, x25
+    mov     x4, #PREFILL_WIDTH
+    cmp     x3, x4
+    csel    x3, x3, x4, lo
+    add     x25, x25, x3
+    .else
     ldr     w0, [x19, x25, lsl #2]
     mov     x1, x25
     add     x25, x25, #1
+    .endif
     cmp     x25, x23
     cset    x2, eq
     bl      transformer_forward
@@ -153,7 +163,13 @@ decode:
     add     x26, x26, #1
     cmp     x26, x22
     b.hs    .Ldone
+    .ifdef PREFILL
+    str     w27, [x19]                  /* prompt storage is now free */
+    mov     x0, x19
+    mov     x3, #1
+    .else
     mov     x0, x27
+    .endif
     mov     x1, x25
     mov     x2, #1
     bl      transformer_forward

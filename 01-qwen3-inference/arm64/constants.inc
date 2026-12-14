@@ -102,4 +102,8 @@
 .equ CTX_BUF_V_CACHE,       328
 .equ CTX_FP16_SCALES,       368
 .equ CTX_SCALE_SHIFT,       372
+    .ifdef PREFILL
+.equ PREFILL_WIDTH,         4
+.equ CTX_LANE_STRIDE,       336
+    .endif
 .equ CTX_SIZE,              384
