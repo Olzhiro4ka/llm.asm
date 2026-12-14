@@ -4,7 +4,29 @@ This single-threaded baseline runs greedy decoding on Q8_0 Qwen3
 `.asmbin` v1 and v2 models with tied or separate output weights.
 It takes pre-tokenized input and writes a single `GEN_TOKENS:` line to
 stderr. It stops before either model EOS token. Text tokenization,
-sampling and v3/v4 formats are outside this target.
+sampling and v3 models are outside this target. The optional Q4 build
+also accepts Qwen3 v4 models with Q4_0 weights.
+
+## Optional Q4_0 inference
+
+Build with `Q4=1` for Qwen3 `.asmbin` v4. This build retains Q8_0 v1/v2
+support. A v4 file needs FP16 scales. The build accepts Q4_0 for any
+combination of QKV, O, gate/up and down projection groups and for a tied
+embedding/LM head. Untied heads stay Q8_0. Each Q4_0 input width must be
+a multiple of 64. Q4_K and Q1 are unsupported. The Q4 build uses
+single-token projections and cannot be combined with tiled prefill.
+
+```sh
+python3 scripts/export_weights.py --model-dir "$MODEL_DIR" --quant q4_0 --out model.asmbin
+make -C 01-qwen3-inference/arm64 Q4=1
+01-qwen3-inference/arm64/build/q4/asm-llm -m model.asmbin --tokens 1,2 -n 8 --print-tokens
+```
+
+With `DOTPROD=1 Q4=1` the binary is in `build/dotprod/q4/`.
+On an x86-64 host with the reference engine and cross tools described
+below, run `make -C 01-qwen3-inference/arm64 Q4=1 test-q4`. It generates
+four small models, compares all prefill logits and generated token IDs,
+and checks invalid headers and tensor bounds.
 
 ## Run on 64-bit Raspberry Pi OS
 

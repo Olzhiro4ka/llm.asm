@@ -57,6 +57,10 @@ jobs:
         run: |
           make inference
           python3 scripts/test_export.py --work build/export-test --engine build/asm-llm
+      - name: Compare Q4_0 models with the x86-64 reference
+        run: |
+          make -C 01-qwen3-inference/arm64 Q4=1 test-q4
+          make -C 01-qwen3-inference/arm64 Q4=1 DOTPROD=1 test-q4
       - name: Compare token IDs and check input bounds
         run: make -C 01-qwen3-inference/arm64 test
       - name: Check optional ARM DotProd kernels and inference (QEMU max)

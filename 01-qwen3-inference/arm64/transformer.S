@@ -1,4 +1,4 @@
-/* Qwen3 v1/v2 Q8_0 loader and single-token forward pass for AArch64.
+/* Qwen3 v1/v2 Q8_0 and optional v4 Q4_0 loader and single-token forward pass for AArch64.
  * The caller validates token IDs and limits the context to prompt + decode.
  */
     .include "constants.inc"
@@ -49,6 +49,18 @@
 
     .text
 
+    .ifdef Q4
+    /* x9 is the scale shift. w15 holds the validated projection mask,
+     * including bit 7 for a tied Q4_0 embedding. Only codes halve in size. */
+    .macro row_stride dst, k, bit
+    lsr     \dst, \k, x9
+    add     \dst, \dst, \k
+    tbz     w15, #\bit, 1f
+    sub     \dst, \dst, \k, lsr #1
+1:
+    .endm
+    .endif
+
     .globl g_ctx
     .globl model_init
     .globl model_free
@@ -97,7 +109,7 @@ model_init:
     cmp     x21, #128
     b.lo    .mi_check
 
-    /* header magic + version (v1 fp32 scales / v2 fp16 scales) */
+    /* Header magic and model versions supported by this build. */
     ldr     w8, =ASMBIN_MAGIC
     ldr     w9, [x20, #HDR_MAGIC]
     cmp     w9, w8
@@ -105,6 +117,10 @@ model_init:
     ldr     w9, [x20, #HDR_VERSION]
     cmp     w9, #ASMBIN_VERSION
     b.eq    .mi_check
+    .ifdef Q4
+    cmp     w9, #ASMBIN_VERSION_V4
+    b.eq    .mi_check
+    .endif
     cmp     w9, #ASMBIN_VERSION_V2
     b.ne    .mi_err_badhdr
 .mi_check:
@@ -121,6 +137,11 @@ model_init:
     ldr     x0, =-5
     b       .mi_ret
 .mi_check_ok:
+    .ifdef Q4
+    mov     x0, x20
+    bl      q4_mask
+    str     w0, [x19, #CTX_Q4_MASK]
+    .endif
     ldr     w9, [x20, #HDR_VERSION]      /* model_check returned status in x0 */
     ldr     w10, [x20, #HDR_FLAGS]
     tst     w10, #HDR_FLAG_FP16_SCALES
@@ -354,8 +375,15 @@ model_check:
      * same row stride and must name a separate aligned tensor. */
     ldr     x11, [x28, #HDR_OFF_LM_HEAD]
     ldr     w10, [x28, #HDR_FLAGS]
+    .ifdef Q4
+    mov     x0, x28
+    bl      q4_mask
+    tbnz    w0, #31, .mc_fail_format
+    str     w0, [sp, #88]
+    .else
     tst     w10, #~(HDR_FLAG_TIED_EMB | HDR_FLAG_QK_NORM | HDR_FLAG_FP16_SCALES)
     b.ne    .mc_fail_format
+    .endif
     tst     w10, #HDR_FLAG_QK_NORM
     b.eq    .mc_fail_qknorm
     tst     w10, #HDR_FLAG_TIED_EMB
@@ -447,6 +475,26 @@ model_check:
 .mc_v2:
     mov     x9, #4
 .mc_sh:
+    .ifdef Q4
+    ldr     w15, [sp, #88]
+    tst     w15, #0x80
+    b.ne    .mc_q4_dim
+    mov     w13, #0x37                  /* fused QKV and gate/up */
+    tst     w15, w13
+    b.eq    .mc_q4_o
+.mc_q4_dim:
+    tst     x19, #63
+    b.ne    .mc_fail_format
+.mc_q4_o:
+    tbz     w15, #3, .mc_q4_down
+    tst     x26, #63
+    b.ne    .mc_fail_format
+.mc_q4_down:
+    tbz     w15, #6, .mc_q4_ok
+    tst     x20, #63
+    b.ne    .mc_fail_format
+.mc_q4_ok:
+    .endif
     /* Each dimension is a multiple of 32. Every projection therefore
      * spans whole 64-byte blocks even when a row has FP16 scales.
      * Reject unaligned layer bases before computing absolute pointers. */
@@ -457,6 +505,18 @@ model_check:
     b.ne    .mc_fail_stride
     add     x11, x19, x21
     lsl     x11, x11, #3                  /* four norm vectors */
+    .ifdef Q4
+    row_stride x10, x19, 0
+    add     x13, x26, x27, lsl #1
+    madd    x11, x13, x10, x11
+    row_stride x10, x26, 3
+    madd    x11, x19, x10, x11
+    row_stride x10, x19, 4
+    add     x13, x20, x20
+    madd    x11, x13, x10, x11
+    row_stride x10, x20, 6
+    madd    x11, x19, x10, x11
+    .else
     lsr     x10, x19, x9
     add     x10, x10, x19                 /* row_stride(dim) */
     add     x13, x27, x20
@@ -466,6 +526,7 @@ model_check:
     lsr     x14, x13, x9
     add     x13, x13, x14                 /* O and down strides */
     madd    x11, x13, x19, x11
+    .endif
     cmp     x11, x12
     b.hi    .mc_fail_stride
     /* Tensor data must start beyond the 128-byte header. */
@@ -481,9 +542,13 @@ model_check:
     b.hi    .mc_fail_range
     /* embeddings fit */
     mov     x10, x25
+    .ifdef Q4
+    row_stride x11, x19, 7
+    .else
     mov     x11, x19
     lsr     x11, x11, x9
     add     x11, x11, x19
+    .endif
     mul     x10, x10, x11                       /* vocab * row_stride(dim) */
     ldr     x12, [x28, #HDR_OFF_EMBED]
     cmp     x12, #128
@@ -709,14 +774,26 @@ transformer_forward:
     /* 1. embedding row dequant -> buf_x */
     ldr     x8, [x19, #CTX_DIM]
     ldr     w9, [x19, #CTX_SCALE_SHIFT]
+    .ifdef Q4
+    ldr     w15, [x19, #CTX_Q4_MASK]
+    row_stride x10, x8, 7
+    .else
     lsr     x10, x8, x9
     add     x10, x8, x10                    /* emb row stride */
+    .endif
     ldr     x11, [x19, #CTX_EMB_PTR]
     madd    x0, x20, x10, x11
     ldr     x1, [x19, #CTX_BUF_X]
     mov     x2, x8
     ldr     w3, [x19, #CTX_FP16_SCALES]
+    .ifdef Q4
+    tbz     w15, #7, .tf_embed_q8
+    bl      dequant_row_q4_0
+    b       .tf_embed_done
+.tf_embed_q8:
+    .endif
     bl      dequant_row_q8_0
+.tf_embed_done:
 
     /* 2. RoPE cos/sin for this position, once for all layers */
     ldr     x0, [x19, #CTX_BUF_COS]
@@ -757,9 +834,15 @@ transformer_forward:
     /* row_stride(K) = K + (K >> scale_shift) */
     ldr     w9, [x19, #CTX_SCALE_SHIFT]
     ldr     x20, [x19, #CTX_DIM]
+    .ifdef Q4
+    ldr     w15, [x19, #CTX_Q4_MASK]
+    row_stride x11, x20, 0
+    mov     x20, x11
+    .else
     mov     x11, x20
     lsr     x11, x11, x9
     add     x20, x20, x11                   /* dim_stride */
+    .endif
 
     str     x8, [sp, #F_QP]                 /* q_proj */
     ldr     x10, [x19, #CTX_Q_DIM]
@@ -772,13 +855,22 @@ transformer_forward:
 
     str     x8, [sp, #F_OP]                 /* o_proj */
     ldr     x21, [x19, #CTX_Q_DIM]
+    .ifdef Q4
+    row_stride x11, x21, 3
+    mov     x21, x11
+    .else
     mov     x11, x21
     lsr     x11, x11, x9
     add     x21, x21, x11                   /* q_dim_stride */
+    .endif
     ldr     x10, [x19, #CTX_DIM]
     mul     x21, x21, x10
     add     x8, x8, x21
 
+    .ifdef Q4
+    ldr     x11, [x19, #CTX_DIM]
+    row_stride x20, x11, 4
+    .endif
     str     x8, [sp, #F_GP]                 /* gate_proj */
     ldr     x10, [x19, #CTX_HIDDEN_DIM]
     mul     x10, x10, x20
@@ -795,6 +887,9 @@ transformer_forward:
     bl      rmsnorm
 
     /* 3b. fused QKV projection */
+    .ifdef Q4
+    mov     w5, #0
+    .endif
     ldr     x0, [sp, #F_QP]
     ldr     x1, [x19, #CTX_BUF_XB]
     ldr     x2, [x19, #CTX_BUF_Q]
@@ -913,6 +1008,9 @@ transformer_forward:
     bl      gqa_attn_range
 
     /* 3g. O-proj + residual */
+    .ifdef Q4
+    mov     w5, #3
+    .endif
     ldr     x0, [sp, #F_OP]
     ldr     x1, [x19, #CTX_BUF_ATT_OUT]
     ldr     x2, [x19, #CTX_BUF_XB]
@@ -933,6 +1031,9 @@ transformer_forward:
     ldr     s0, [x19, #CTX_RMS_EPS]
     bl      rmsnorm
 
+    .ifdef Q4
+    mov     w5, #4
+    .endif
     ldr     x0, [sp, #F_GP]
     ldr     x1, [x19, #CTX_BUF_XB]
     ldr     x2, [x19, #CTX_BUF_GATE]
@@ -947,6 +1048,9 @@ transformer_forward:
     bl      silu_mul
     ldr     x0, [sp, #F_DP]
     ldr     x1, [x19, #CTX_BUF_GATE]
+    .ifdef Q4
+    mov     w5, #6
+    .endif
     ldr     x2, [x19, #CTX_BUF_XB]
     ldr     x3, [x19, #CTX_DIM]
     ldr     x4, [x19, #CTX_HIDDEN_DIM]
@@ -978,6 +1082,9 @@ transformer_forward:
     ldr     x2, [x19, #CTX_BUF_LOGITS]
     ldr     x3, [x19, #CTX_VOCAB_SIZE]
     ldr     x4, [x19, #CTX_DIM]
+    .ifdef Q4
+    mov     w5, #7
+    .endif
     bl      project
 
 .tf_ret:
@@ -1113,8 +1220,12 @@ gqa_attn_range:
     ldp     x19, x20, [sp], #GA_FRAME
     ret
 
-/* project(W, x, out, rows, K). Reuse the shared ARMv8-A kernels. */
+/* project(W, x, out, rows, K). Q4 builds also take the mask bit
+ * index in w5 (0/3/4/6 for fused groups, 7 for the tied output head). */
 project:
+    .ifdef Q4
+    str     x5, [sp, #-16]!
+    .endif
     stp     x0, x2, [sp, #-48]!
     stp     x3, x4, [sp, #16]
     stp     x19, x30, [sp, #32]
@@ -1128,6 +1239,17 @@ project:
     ldp     x19, x30, [sp, #32]
     ldp     x5, x3, [sp, #16]
     ldp     x0, x2, [sp], #48
+    .ifdef Q4
+    ldr     x7, [sp], #16
+    adrl    x8, g_ctx
+    ldr     w8, [x8, #CTX_Q4_MASK]
+    lsr     w8, w8, w7
+    tbz     w8, #0, .Lproject_q8
+    mov     x4, x3
+    mov     x3, x5
+    b       matmul_q4_0
+.Lproject_q8:
+    .endif
     mov     x4, xzr
     b       matmul_q8_0_range
 
@@ -1163,7 +1285,11 @@ me_trunc:
 me_params:
     .asciz "error: invalid RMS epsilon or RoPE theta\n"
 me_format:
+    .ifdef Q4
+    .asciz "error: unsupported Q8_0/Q4_0 flags or shape\n"
+    .else
     .asciz "error: unsupported flags in Q8_0 model\n"
+    .endif
 me_tied:
     .asciz "error: model header sets both tied embeddings and an lm_head offset\n"
 me_head:

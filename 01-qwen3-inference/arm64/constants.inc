@@ -21,6 +21,14 @@
 .equ HDR_FLAG_QK_NORM,      2
 .equ HDR_FLAG_FP16_SCALES,  4
 
+    .ifdef Q4
+.equ ASMBIN_VERSION_V4,     4
+.equ HDR_FLAG_Q4_LAYERS,    8
+.equ HDR_FLAG_Q4_EMBED,     16
+.equ HDR_Q4_MASK,           120
+.equ CTX_Q4_MASK,           344
+    .endif
+
 .equ HDR_MAGIC,             0
 .equ HDR_VERSION,           4
 .equ HDR_DIM,               8
