@@ -5,7 +5,12 @@
 .equ SYS_fstat,             80
 .equ SYS_mmap,              222
 .equ SYS_munmap,            215
+    .ifdef THREADS
+.equ MAX_THREADS,           16
+.equ SYS_exit,              94         /* exit_group */
+    .else
 .equ SYS_exit,              93
+    .endif
 .equ SYS_openat,            56
 
 .equ PROT_READ,             1

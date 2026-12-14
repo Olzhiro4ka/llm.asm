@@ -29,6 +29,9 @@ _start:
     mov     x21, xzr                    /* prompt CSV */
     mov     x22, xzr                    /* generation limit */
     mov     x23, xzr                    /* --print-tokens */
+    .ifdef THREADS
+    mov     x26, xzr
+    .endif
 .Largs:
     ldr     x0, [x19]
     cbz     x0, .Lparsed
@@ -38,7 +41,22 @@ _start:
     match   model_opt, .Lmodel
     match   token_opt, .Ltokens
     match   count_opt, .Lcount
+    .ifdef THREADS
+    match   threads_opt, .Lthreads
+    .endif
     b       .Lusage
+    .ifdef THREADS
+.Lthreads:
+    cbnz    x26, .Lusage
+    ldr     x0, [x19, #8]
+    bl      decimal
+    cbnz    w2, .Lusage
+    cbz     x1, .Lusage
+    cmp     x1, #MAX_THREADS
+    b.hi    .Lusage
+    mov     x26, x1
+    b       .Lnext
+    .endif
 .Lprint:
     cbnz    x23, .Lusage
     mov     x23, #1
@@ -114,6 +132,14 @@ decode:
     cmp     x25, x23
     b.lo    .Lvalidate
 
+    .ifdef THREADS
+    mov     x0, x26
+    bl      start_workers
+    cbz     x0, .Lready
+    address x1, worker_error
+    b       .Lreport
+.Lready:
+    .endif
     mov     x25, xzr                    /* position */
 .Lprefill:
     ldr     w0, [x19, x25, lsl #2]
@@ -224,7 +250,13 @@ newline:    .asciz "\n"
     .ifdef BAREMETAL
 usage:      .asciz "error: invalid token CSV or generation count\n"
     .else
+    .ifdef THREADS
+threads_opt: .asciz "-t"
+worker_error: .asciz "error: cannot create worker thread\n"
+usage:      .asciz "usage: asm-llm [-t 1..16] -m MODEL --tokens ID[,ID...] -n COUNT --print-tokens\n"
+    .else
 usage:      .asciz "usage: asm-llm -m MODEL --tokens ID[,ID...] -n COUNT --print-tokens\n"
+    .endif
     .endif
 bounds:     .asciz "error: token or context outside model bounds\n"
 load_error: .asciz "error: failed to load .asmbin model\n"

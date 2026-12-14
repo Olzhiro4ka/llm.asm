@@ -102,3 +102,22 @@ before greedy selection. Only the test executable includes this wrapper.
 It also checks early EOS, malformed headers, tensor
 and tokenizer bounds, and invalid command-line inputs. These fixtures
 require no model downloads.
+
+## Optional Linux workers
+
+Build with `THREADS=1` and pass `-t N` to use 1–16 threads including the
+caller. Omitting `-t` selects one thread. The two build options compose.
+
+```sh
+make -C 01-qwen3-inference/arm64 THREADS=1 test-threads
+make -C 01-qwen3-inference/arm64 THREADS=1 DOTPROD=1 test-threads
+01-qwen3-inference/arm64/build/threads/asm-llm -t 4 -m model.asmbin --tokens 1,2 -n 8 --print-tokens
+```
+
+With both options the executable is in `build/dotprod/threads/`.
+The caller quantizes the input once and partitions whole output rows.
+Projections with fewer than 32 rows per thread stay serial. Each worker
+uses a private 16 KiB stack and sleeps on a futex between bursts of work.
+The single-request process exits as a group, including on startup failure.
+Thread creation requires Linux clone support. Use fewer threads if the
+host is oversubscribed or memory bandwidth limits throughput.

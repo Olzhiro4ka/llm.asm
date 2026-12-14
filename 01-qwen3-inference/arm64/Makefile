@@ -2,6 +2,13 @@ SHARED := ../../shared/arm64
 include $(SHARED)/linux.mk
 
 OBJECTS := main transformer attention syscalls math matmul
+ifeq ($(THREADS),1)
+ARM_BUILD := $(ARM_BUILD)/threads
+ARM_ASFLAGS += --defsym THREADS=1
+OBJECTS += workers
+THREAD_LDFLAGS := --wrap=matmul_q8_0_range
+endif
+
 .PHONY: all test smoke
 all: $(ARM_BUILD)/asm-llm
 
@@ -13,13 +20,19 @@ $(ARM_BUILD)/%.o: %.S constants.inc | $(ARM_BUILD)
 	$(CROSS_COMPILE)as $(ARM_ASFLAGS) --fatal-warnings -o $@ $<
 
 $(ARM_BUILD)/asm-llm: $(OBJECTS:%=$(ARM_BUILD)/%.o)
-	$(CROSS_COMPILE)ld -static -z noexecstack -o $@ $^
+	$(CROSS_COMPILE)ld $(THREAD_LDFLAGS) -static -z noexecstack -o $@ $^
 
 $(ARM_BUILD)/test_logits: $(OBJECTS:%=$(ARM_BUILD)/%.o) $(ARM_BUILD)/test_logits.o
-	$(CROSS_COMPILE)ld -static -z noexecstack --wrap=argmax_f32 -o $@ $^
+	$(CROSS_COMPILE)ld $(THREAD_LDFLAGS) -static -z noexecstack --wrap=argmax_f32 -o $@ $^
 
 test: $(ARM_BUILD)/asm-llm $(ARM_BUILD)/test_logits
 	cd ../.. && python3 01-qwen3-inference/arm64/test_parity.py $(RUNNER) 01-qwen3-inference/arm64/$<
 
 smoke: $(ARM_BUILD)/asm-llm
 	cd ../.. && python3 01-qwen3-inference/arm64/test_parity.py --smoke $(RUNNER) 01-qwen3-inference/arm64/$<
+
+ifeq ($(THREADS),1)
+.PHONY: test-threads
+test-threads: $(ARM_BUILD)/asm-llm $(ARM_BUILD)/test_logits
+	cd ../.. && python3 -B 01-qwen3-inference/arm64/test_threads.py $(RUNNER) 01-qwen3-inference/arm64/$<
+endif
