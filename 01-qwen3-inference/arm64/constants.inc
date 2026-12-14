@@ -1,5 +1,21 @@
 /* Linux AArch64 syscall numbers, .asmbin fields and local context. */
 
+    .ifdef DARWIN
+/* Darwin arm64 BSD trap numbers from the macOS SDK. fstat64 writes
+ * 144 bytes, within model_init's 160-byte stat buffer. */
+.equ SYS_write,             4
+.equ SYS_close,             6
+.equ SYS_fstat,             339
+.equ SYS_mmap,              197
+.equ SYS_munmap,            73
+.equ SYS_exit,              1
+.equ SYS_open,              5
+.equ PROT_READ,             1
+.equ PROT_RW,               3
+.equ MAP_PRIVATE,           2
+.equ MAP_PRIV_ANON,         0x1002
+.equ STAT_ST_SIZE,          96
+    .else
 .equ SYS_write,             64
 .equ SYS_close,             57
 .equ SYS_fstat,             80
@@ -13,6 +29,8 @@
 .equ MAP_PRIVATE,           2
 .equ MAP_PRIV_ANON,         0x22
 .equ STAT_ST_SIZE,          48
+
+    .endif
 
 .equ ASMBIN_MAGIC,          0x4C4D5341
 .equ ASMBIN_VERSION,        1

@@ -34,8 +34,13 @@
     .set GA_FRAME,  160
 
     .macro adrl reg, sym
+    .ifdef DARWIN
+    adrp    \reg, \sym@PAGE
+    add     \reg, \reg, \sym@PAGEOFF
+    .else
     adrp    \reg, \sym
     add     \reg, \reg, :lo12:\sym
+    .endif
     .endm
 
 /* ALLOC_BUF: like the x86 macro — align running offset x24, stash relative
@@ -660,8 +665,7 @@ model_check:
  * void model_free(void)
  * ====================================================================== */
 model_free:
-    adrp    x8, g_ctx
-    add     x8, x8, :lo12:g_ctx
+    adrl    x8, g_ctx
     ldr     x0, [x8, #CTX_ARENA_BASE]
     cbz     x0, .mf_model
     ldr     x1, [x8, #CTX_ARENA_SIZE]
@@ -669,8 +673,7 @@ model_free:
     bl      sys_munmap
     ldp     x29, x30, [sp], #16
 .mf_model:
-    adrp    x8, g_ctx
-    add     x8, x8, :lo12:g_ctx
+    adrl    x8, g_ctx
     ldr     x0, [x8, #CTX_MMAP_BASE]
     cbz     x0, .mf_ret
     ldr     x1, [x8, #CTX_MMAP_SIZE]
@@ -1154,7 +1157,11 @@ dequant_row_q8_0:
     b.ne    .Ldeq_block
     ret
 
+    .ifdef DARWIN
+    .const
+    .else
     .section .rodata
+    .endif
     .align 4
 me_short:
     .asciz "error: model file is shorter than the 128-byte .asmbin header\n"
@@ -1199,7 +1206,7 @@ me_tok:
 me_tokoffs:
     .asciz "error: tokenizer token offsets descend or run past the token bytes\n"
 
-    .section .bss
+    .bss
     .align 2
     .balign 64
 g_ctx:

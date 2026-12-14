@@ -19,6 +19,23 @@ permissions:
   contents: read
 
 jobs:
+  macos-arm64:
+    name: Phase 1 native Apple Silicon
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check Q8_0 and DotProd with the recorded x86-64 results
+        run: |
+          test "$(uname -m)" = arm64
+          python3 -m venv "$RUNNER_TEMP/arm64"
+          source "$RUNNER_TEMP/arm64/bin/activate"
+          python3 -m pip install numpy
+          phase=01-qwen3-inference/arm64
+          make -C "$phase" -f Makefile.macos smoke build/macos/test_logits
+          make -C "$phase" -f Makefile.macos DOTPROD=1 smoke build/macos/dotprod/test_logits
+          otool -L "$phase/build/macos/asm-llm"
+
   arm64-kernels:
     name: ARMv8-A math and Q8_0 (Cortex-A72, QEMU)
     runs-on: ubuntu-latest
