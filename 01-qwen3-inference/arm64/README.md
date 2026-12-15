@@ -143,6 +143,8 @@ The Mach-O entry point receives argv from dyld. Apple’s linker requires
 libSystem for launch. The assembly calls Darwin directly for file I/O,
 memory mapping and exit. These system call numbers and the arm64 stat
 layout are platform-specific and may change with macOS releases.
+Both smoke commands above passed on an Apple M4 running macOS 26.6.2
+(25G83) with Apple Clang 17.0.0, including all 7 prompts and 56 token IDs.
 
 ## Compare with x86-64 on Linux
 

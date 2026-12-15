@@ -60,7 +60,9 @@ project_tile:
     cmp     x27, x25
     b.lo    .Lpack
 
-    /* Target about 32 KiB of weights, or the full range for decode. */
+    /* Target about 32 KiB of weights, or the full range for decode.
+     * model_check bounds K at MODEL_MAX_K (16384), so the quotient
+     * is at least two and .Lrows always advances. */
     mov     x28, #32768
     udiv    x28, x28, x24
     add     x8, x19, #CTX_SIZE

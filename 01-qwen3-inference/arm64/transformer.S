@@ -867,7 +867,9 @@ transformer_forward:
 .tf_embed_q8:
     .endif
     bl      dequant_row_q8_0
+    .ifdef Q4
 .tf_embed_done:
+    .endif
 
     /* 2. RoPE cos/sin for this position, once for all layers */
     ldr     x0, [x19, #CTX_BUF_COS]
