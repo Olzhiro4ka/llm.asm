@@ -182,7 +182,29 @@ make -C 01-qwen3-inference/arm64 THREADS=1 DOTPROD=1 test-threads
 With both options the executable is in `build/dotprod/threads/`.
 The caller quantizes the input once and partitions whole output rows.
 Projections with fewer than 32 rows per thread stay serial. Each worker
-uses a private 16 KiB stack and sleeps on a futex between bursts of work.
+uses a private 16 KiB stack with an inaccessible 64 KiB guard below it
+and sleeps on a futex between bursts of work. Startup requires anonymous
+`mmap` and `mprotect` for each worker. A failed allocation or protection
+change aborts the request before that worker starts.
 The single-request process exits as a group, including on startup failure.
 Thread creation requires Linux clone support. Use fewer threads if the
 host is oversubscribed or memory bandwidth limits throughput.
+
+### Linux worker benchmark
+
+Run from the repository root with a local Qwen3-0.6B snapshot. The script
+checks identical generated IDs, warms each configuration once and alternates
+the order of seven timed runs. Each measurement includes process startup,
+model mapping, prompt token 9707, 12 generated tokens and teardown.
+
+```sh
+phase=01-qwen3-inference/arm64
+python3 scripts/export_weights.py --model-dir "$MODEL_DIR" --out model.asmbin
+make -C "$phase" THREADS=1 DOTPROD=1
+python3 "$phase/bench_threads.py" "$phase/build/dotprod/threads/asm-llm" model.asmbin
+```
+
+On an Apple M4 with a four-vCPU Ubuntu 24.04 AArch64 guest, Qwen3-0.6B
+(revision `c1899de289a04d12100db370d81485cdf75e47ca`, Q8_0 v2), one run
+reported median end-to-end rates of 23.32, 35.40 and 31.78 tokens/s for
+1, 2 and 4 threads. Guest scheduling and host load affect these numbers.
