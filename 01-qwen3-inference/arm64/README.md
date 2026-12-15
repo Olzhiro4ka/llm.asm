@@ -3,9 +3,36 @@
 This single-threaded baseline runs greedy decoding on Q8_0 Qwen3
 `.asmbin` v1 and v2 models with tied or separate output weights.
 It takes pre-tokenized input and writes a single `GEN_TOKENS:` line to
-stderr. It stops before either model EOS token. Text tokenization,
-sampling and v3 models are outside this target. The optional Q4 build
+stderr. It stops before either model EOS token. The optional text build
+adds prompt encoding and byte output. Sampling and v3 models are
+outside this target. The optional Q4 build
 also accepts Qwen3 v4 models with Q4_0 weights.
+
+## Optional text prompts on Linux and macOS
+
+Build with `TEXT=1` to append `text/` to the build directory. Use
+`-p TEXT` for one Qwen3 user turn with an empty thinking block. Add
+`--raw` for plain completion. The engine writes decoded token bytes to
+stdout as they arrive, followed by a newline. Use trusted models when
+writing to a terminal. The token CSV interface is unchanged.
+
+```sh
+phase=01-qwen3-inference/arm64
+# macOS
+make -C "$phase" -f Makefile.macos TEXT=1 all build/macos/text/test_logits
+python3 "$phase/test_text.py" "$phase/build/macos/text/asm-llm"
+"$phase/build/macos/text/asm-llm" -m model.asmbin -p 'Привет!' -n 64
+# Linux AArch64
+make -C "$phase" TEXT=1 all build/text/test_logits
+python3 "$phase/test_text.py" "$phase/build/text/asm-llm"
+```
+
+Like the default x86-64 encoder, this uses byte-pair encoding over the
+whole message without regex pre-tokenization. It scans for the lowest
+ranked adjacent pair, breaking ties on the left. This simple algorithm
+can take quadratic time. The input must contain 1–8180 bytes (8192 raw).
+The arena uses a byte-count upper bound capped at the model context.
+After encoding, the actual prompt and generation must fit the context.
 
 ## Optional Q4_0 inference
 

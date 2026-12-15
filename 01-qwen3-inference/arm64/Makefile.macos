@@ -8,6 +8,12 @@ endif
 vpath %.S ../../shared/arm64
 OBJECTS := main syscalls transformer attention math matmul
 .PHONY: all smoke
+ifeq ($(TEXT),1)
+OUT := $(OUT)/text
+FLAGS += -Wa,-defsym,TEXT=1
+OBJECTS += text
+endif
+
 all: $(OUT)/asm-llm
 
 $(OUT):

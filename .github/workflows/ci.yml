@@ -34,6 +34,8 @@ jobs:
           phase=01-qwen3-inference/arm64
           make -C "$phase" -f Makefile.macos smoke build/macos/test_logits
           make -C "$phase" -f Makefile.macos DOTPROD=1 smoke build/macos/dotprod/test_logits
+          make -C "$phase" -f Makefile.macos TEXT=1 all build/macos/text/test_logits
+          python3 "$phase/test_text.py" "$phase/build/macos/text/asm-llm"
           otool -L "$phase/build/macos/asm-llm"
 
   arm64-kernels:
@@ -74,6 +76,11 @@ jobs:
         run: |
           make inference
           python3 scripts/test_export.py --work build/export-test --engine build/asm-llm
+      - name: Check text and token input parity
+        run: |
+          phase=01-qwen3-inference/arm64
+          make -C "$phase" TEXT=1 all build/text/test_logits
+          python3 "$phase/test_text.py" qemu-aarch64 -cpu cortex-a72 "$phase/build/text/asm-llm"
       - name: Compare Q4_0 models with the x86-64 reference
         run: |
           make -C 01-qwen3-inference/arm64 Q4=1 test-q4
