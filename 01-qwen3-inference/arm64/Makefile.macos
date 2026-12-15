@@ -7,6 +7,19 @@ FLAGS += -march=armv8.2-a+dotprod -Wa,-defsym,DOTPROD=1
 endif
 vpath %.S ../../shared/arm64
 OBJECTS := main syscalls transformer attention math matmul
+ifeq ($(Q4),1)
+ifeq ($(PREFILL),1)
+$(error The Q4_0 row layout requires single-token projections)
+endif
+OUT := $(OUT)/q4
+FLAGS += -Wa,-defsym,Q4=1
+OBJECTS += q4
+endif
+ifeq ($(PREFILL),1)
+OUT := $(OUT)/prefill
+FLAGS += -Wa,-defsym,PREFILL=1
+OBJECTS += prefill
+endif
 .PHONY: all smoke
 all: $(OUT)/asm-llm
 

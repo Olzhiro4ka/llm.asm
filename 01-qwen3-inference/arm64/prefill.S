@@ -1,4 +1,4 @@
-/* Four-position Q8_0 prefill for Linux. Reuse the scalar-token kernels:
+/* Four-position Q8_0 prefill. Reuse the scalar-token kernels:
  * a small tile of weight rows stays hot across adjacent prompt positions.
  */
     .include "constants.inc"
@@ -40,8 +40,13 @@ project_tile:
     stp     x25, x26, [sp, #48]
     stp     x27, x28, [sp, #64]
     stp     x29, x30, [sp, #80]
+    .ifdef DARWIN
+    adrp    x19, g_ctx@PAGE
+    add     x19, x19, g_ctx@PAGEOFF
+    .else
     adrp    x19, g_ctx
     add     x19, x19, :lo12:g_ctx
+    .endif
     mov     x20, x0
     mov     x21, x1
     mov     x22, x2

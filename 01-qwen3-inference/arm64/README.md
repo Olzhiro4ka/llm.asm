@@ -127,7 +127,7 @@ below, adding `DOTPROD=1` to the ARM64 make command selects QEMU's
 ## Native macOS on Apple Silicon
 
 Use Xcode Command Line Tools on an arm64 Mac. The native target accepts
-the same pre-tokenized Qwen3 Q8_0 models and CLI as Linux. Run these
+the same pre-tokenized Qwen3 Q8_0 models and token CLI as Linux. Run these
 commands from the repository root with Python 3 and NumPy available.
 
 ```sh
@@ -137,7 +137,19 @@ make -C "$phase" -f Makefile.macos DOTPROD=1 smoke
 "$phase/build/macos/asm-llm" -m model.asmbin --tokens 1,2 -n 8 --print-tokens
 ```
 
-The optional DotProd executable is in `build/macos/dotprod/`. Both
+The optional DotProd executable is in `build/macos/dotprod/`.
+Use `Q4=1` for Q4_0 and mixed v4 models or `PREFILL=1` for tiled Q8_0
+prefill. These mutually exclusive options append `q4/` or `prefill/` to
+either output directory. For example, from the repository root run
+
+```sh
+phase=01-qwen3-inference/arm64
+make -C "$phase" -f Makefile.macos Q4=1
+python3 "$phase/test_q4.py" --smoke "$phase/build/macos/q4/asm-llm"
+make -C "$phase" -f Makefile.macos DOTPROD=1 PREFILL=1 smoke
+```
+
+Both baseline and DotProd
 targets use the existing attention, transformer, math and matrix kernels.
 The Mach-O entry point receives argv from dyld. Apple’s linker requires
 libSystem for launch. The assembly calls Darwin directly for file I/O,

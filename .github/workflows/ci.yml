@@ -35,6 +35,14 @@ jobs:
           make -C "$phase" -f Makefile.macos smoke build/macos/test_logits
           make -C "$phase" -f Makefile.macos DOTPROD=1 smoke build/macos/dotprod/test_logits
           otool -L "$phase/build/macos/asm-llm"
+          for dp in 0 1; do
+            out=build/macos
+            if [ "$dp" = 1 ]; then out=$out/dotprod; fi
+            make -C "$phase" -f Makefile.macos DOTPROD=$dp Q4=1
+            python3 "$phase/test_q4.py" --smoke "$phase/$out/q4/asm-llm"
+            make -C "$phase" -f Makefile.macos DOTPROD=$dp PREFILL=1 all "$out/prefill/test_logits"
+            python3 "$phase/test_prefill.py" "$phase/$out" "$phase/$out/prefill"
+          done
 
   arm64-kernels:
     name: ARMv8-A math and Q8_0 (Cortex-A72, QEMU)
