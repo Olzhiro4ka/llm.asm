@@ -144,6 +144,25 @@ libSystem for launch. The assembly calls Darwin directly for file I/O,
 memory mapping and exit. These system call numbers and the arm64 stat
 layout are platform-specific and may change with macOS releases.
 
+### Optional parallel projections on macOS
+
+Build with `THREADS=1` and pass `-t N` (1–16, default 1) to split Q8_0
+matrix projections into up to N independent row ranges. Ranges smaller
+than 32 rows per partition fall back to serial evaluation. The system
+chooses how many threads to schedule. Only this build calls
+`dispatch_apply_f` from the existing libSystem dependency. It waits for
+all partitions before the packed input is reused. Linux workers are
+unchanged.
+
+```sh
+phase=01-qwen3-inference/arm64
+make -C "$phase" -f Makefile.macos THREADS=1 all build/macos/threads/test_logits
+python3 "$phase/test_threads.py" "$phase/build/macos/threads/asm-llm"
+"$phase/build/macos/threads/asm-llm" -t 4 -m model.asmbin --tokens 9707 -n 12 --print-tokens
+```
+
+With `DOTPROD=1`, use `build/macos/dotprod/threads/`.
+
 ## Compare with x86-64 on Linux
 
 Use an x86-64 host with NASM, GNU make, AArch64 binutils, qemu-user,

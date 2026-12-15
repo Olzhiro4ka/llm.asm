@@ -80,7 +80,11 @@ project_tile:
     cmp     x5, x23
     csel    x5, x5, x23, lo
     ldr     w6, [x19, #CTX_FP16_SCALES]
+    .ifdef DARWIN_THREADS
+    bl      darwin_project
+    .else
     bl      matmul_q8_0_range
+    .endif
     add     x21, x21, x26
     add     x27, x27, #CTX_SIZE
     cmp     x27, x25

@@ -1380,7 +1380,11 @@ project:
 .Lproject_q8:
     .endif
     mov     x4, xzr
+    .ifdef DARWIN_THREADS
+    b       darwin_project
+    .else
     b       matmul_q8_0_range
+    .endif
 
 /* dequant_row_q8_0(row, out, K, fp16_scales) */
 dequant_row_q8_0:
